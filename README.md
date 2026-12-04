@@ -43,13 +43,7 @@ research-gateway-ai/
 
 ## 3. Step-by-Step Instructions to Run Locally
 
-### Step 1: Unzip and open the folder in your terminal
-```bash
-unzip research-gateway-ai.zip
-cd research-gateway-ai
-```
-
-### Step 2: Start the 3 Databases (Qdrant + PostgreSQL + Redis)
+### Step 1: Start the 3 Databases (Qdrant + PostgreSQL + Redis)
 Make sure Docker Desktop is open, then run:
 ```bash
 docker compose up -d
@@ -59,7 +53,7 @@ Wait ~15 seconds and verify all 3 containers are healthy:
 docker compose ps
 ```
 
-### Step 3: Create your `.env` file with your Groq API Key
+### Step 2: Create your `.env` file with your Groq API Key
 ```bash
 cp .env.example .env
 ```
@@ -68,7 +62,7 @@ Open `.env` in VS Code or Notepad and paste your real Groq key:
 GROQ_API_KEY=gsk_your_actual_groq_key_here
 ```
 
-### Step 4: Install Python Dependencies
+### Step 3: Install Python Dependencies
 **Option A — Using `uv` (Recommended & Fast):**
 ```bash
 uv sync
@@ -80,7 +74,7 @@ source .venv/bin/activate        # On Windows PowerShell use: .venv\Scripts\Acti
 pip install -r requirements.txt
 ```
 
-### Step 5: Start the FastAPI Server
+### Step 4: Start the FastAPI Server
 *(Note: On the very first run, Hugging Face will download the embedding and reranker models ~500MB once and cache them locally.)*
 ```bash
 # If using uv:
@@ -92,7 +86,7 @@ uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ```
 Open your browser to **http://localhost:8000/docs** to see the interactive Swagger API dashboard!
 
-### Step 6: Run the End-to-End Verification Script
+### Step 5: Run the End-to-End Verification Script
 Open a **second terminal** in the same folder and run:
 ```bash
 # If using uv:
@@ -108,7 +102,7 @@ This script automatically:
 4. Tests **Pre-Retrieval RBAC Security** by proving an `intern` cannot access executive compensation docs.
 5. Tests **MCP Live Telemetry** and **PostgreSQL Time-Travel Checkpoints**.
 
-### Step 7: Run the 250-Query Precision Benchmark
+### Step 6: Run the 250-Query Precision Benchmark
 ```bash
 uv run python evals/ragas_benchmark.py
 ```
