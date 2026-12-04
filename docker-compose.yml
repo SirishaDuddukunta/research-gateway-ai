@@ -1,0 +1,91 @@
+# Specifies the Docker Compose file format version
+version: "3.9"
+
+# Defines the 3 background infrastructure services our AI platform needs
+services:
+  # ----------------------------------------------------------------------------
+  # SERVICE 1: QDRANT (Hybrid Vector Database for Dense + BM25 Sparse Search)
+  # ----------------------------------------------------------------------------
+  qdrant:
+    # Downloads the official Qdrant v1.12.1 image from Docker Hub
+    image: qdrant/qdrant:v1.12.1
+    # Gives this container a clean, recognizable name in `docker ps`
+    container_name: rg_qdrant
+    # Automatically restarts the database if it ever crashes or after a reboot
+    restart: unless-stopped
+    # Maps container ports to your laptop's localhost ports
+    ports:
+      # Port 6333 is Qdrant's HTTP REST API & Web UI (http://localhost:6333/dashboard)
+      - "6333:6333"
+      # Port 6334 is Qdrant's high-speed gRPC binary port
+      - "6334:6334"
+    # Saves vector index data onto a persistent Docker volume so data survives restarts
+    volumes:
+      - qdrant_data:/qdrant/storage
+    # Periodically checks if Qdrant's health endpoint responds
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:6333/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------------------------------------------------------
+  # SERVICE 2: POSTGRESQL 16 (LangGraph Checkpoints + Parent Document Store)
+  # ----------------------------------------------------------------------------
+  postgres:
+    # Uses official Postgres 16 image with pgvector extension pre-installed
+    image: pgvector/pgvector:pg16
+    # Names the container `rg_postgres`
+    container_name: rg_postgres
+    # Automatically restarts Postgres unless manually stopped
+    restart: unless-stopped
+    # Sets the database username, password, and default database name
+    environment:
+      POSTGRES_USER: rg_admin
+      POSTGRES_PASSWORD: rg_secret_password
+      POSTGRES_DB: research_gateway
+    # Exposes Postgres on standard port 5432 on your local machine
+    ports:
+      - "5432:5432"
+    # Persists database tables on a named Docker volume
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    # Verifies Postgres is ready to accept SQL connections
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rg_admin -d research_gateway"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------------------------------------------------------
+  # SERVICE 3: REDIS STACK (2-Tier Exact + HNSW Vector Semantic Cache)
+  # ----------------------------------------------------------------------------
+  redis:
+    # Uses Redis Stack (includes RediSearch for HNSW vector similarity caching)
+    image: redis/redis-stack:7.4.0-v0
+    # Names the container `rg_redis_cache`
+    container_name: rg_redis_cache
+    # Automatically restarts Redis unless manually stopped
+    restart: unless-stopped
+    # Exposes Redis port 6379 and RedisInsight visual UI on port 8001
+    ports:
+      - "6379:6379"
+      - "8001:8001"
+    # Enables disk snapshots and append-only persistence so cached answers survive restarts
+    environment:
+      REDIS_ARGS: "--save 60 1000 --appendonly yes"
+    # Persists Redis data on a named Docker volume
+    volumes:
+      - redis_data:/data
+    # Checks that Redis responds to a PING command
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+# Declares the 3 persistent storage volumes managed by Docker
+volumes:
+  qdrant_data:
+  postgres_data:
+  redis_data:
