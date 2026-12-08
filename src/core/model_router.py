@@ -1,5 +1,7 @@
 # Imports `time` to measure LLM call latency
 import time
+# Imports `asyncio` to limit concurrent outbound LLM requests with an async semaphore
+import asyncio
 # Imports `tiktoken` (OpenAI's fast BPE tokenizer) to count prompt/completion tokens accurately
 import tiktoken
 # Imports type annotations
@@ -11,23 +13,26 @@ from langchain_groq import ChatGroq
 # Imports standard System and Human message wrappers
 from langchain_core.messages import SystemMessage, HumanMessage
 # Imports `tenacity` decorators to automatically retry transient network/rate-limit errors
-from tenacity import retry, stop_after_attempt, wait_exponential
+from tenacity import retry, stop_after_attempt, wait_random_exponential
 # Imports application settings
 from src.core.config import get_settings
 
 # Loads singleton settings
 settings = get_settings()
 
-# Pricing table per 1 Million tokens (USD) used to calculate live cost savings vs. running 70B everywhere
+# Pricing table per 1 Million tokens (USD) used to calculate live cost savings vs. running the flagship tier everywhere
 MODEL_PRICING_PER_1M = {
-    "llama-3.1-8b-instant": {"input": 0.05, "output": 0.08},
-    "llama-3.3-70b-versatile": {"input": 0.59, "output": 0.79},
+    "openai/gpt-oss-20b": {"input": 0.17, "output": 0.36},
+    "openai/gpt-oss-120b": {"input": 0.33, "output": 0.71},
+    "qwen/qwen3.8-27b": {"input": 0.25, "output": 0.50},
 }
+# Fallback pricing when a custom Groq model ID is configured in `.env`
+DEFAULT_PRICING_PER_1M = {"input": 0.33, "output": 0.71}
 
 
 # Structured telemetry object returned alongside every LLM call
 class RoutingTelemetry(BaseModel):
-    # Which model handled this step (`llama-3.1-8b-instant` or `llama-3.3-70b-versatile`)
+    # Which model handled this step (e.g., `openai/gpt-oss-20b` or `openai/gpt-oss-120b`)
     selected_model: str
     # Human-readable explanation of why the router picked that model
     routing_reason: str
@@ -71,6 +76,8 @@ class TokenAwareModelRouter:
         self.total_actual_cost_usd: float = 0.0
         # Tracks what spend would have been without routing (100% 70B baseline)
         self.total_baseline_cost_usd: float = 0.0
+        # Caps concurrent outbound Groq calls so 50-100 users don't trigger 429 storms
+        self.llm_semaphore = asyncio.Semaphore(15)
 
     # Counts exact tokens in a text string
     def count_tokens(self, text: str) -> int:
@@ -125,7 +132,7 @@ class TokenAwareModelRouter:
         )
 
     # Invokes the selected LLM asynchronously with automatic exponential-backoff retries (up to 3 attempts)
-    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=0.5, min=0.5, max=4.0))
+    @retry(stop=stop_after_attempt(3), wait=wait_random_exponential(multiplier=0.5, min=0.5, max=4.0))
     async def ainvoke(
         self,
         system_prompt: str,
@@ -139,31 +146,33 @@ class TokenAwareModelRouter:
         combined_text = f"{system_prompt}\n{user_prompt}"
         # Selects optimal model based on complexity and token budget
         llm, model_id, complexity, reason = self.select_model(combined_text, task_type)
-
         # Wraps prompts into LangChain message objects
         messages = [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)]
         # Counts exact input tokens
         prompt_tokens = self.count_tokens(combined_text)
 
-        # If a Pydantic schema was passed (e.g., IntentPlan or GEvalRubricResult), enforce structured JSON output
-        if response_schema is not None:
-            structured_runner = llm.with_structured_output(response_schema)
-            result = await structured_runner.ainvoke(messages)
-            output_str = result.model_dump_json() if isinstance(result, BaseModel) else str(result)
-        else:
-            # Otherwise invoke standard text generation
-            raw_res = await llm.ainvoke(messages)
-            result = raw_res.content
-            output_str = str(result)
+        # Bounded concurrency around outbound Groq calls; enforce structured JSON output when a schema is passed
+        async with self.llm_semaphore:
+            if response_schema is not None:
+                # Binds Pydantic schema so Groq returns validated structured JSON
+                structured_runner = llm.with_structured_output(response_schema)
+                result = await structured_runner.ainvoke(messages)
+                # Serializes the Pydantic model to JSON text to count output tokens accurately
+                output_str = result.model_dump_json() if isinstance(result, BaseModel) else str(result)
+            else:
+                # Otherwise invoke standard text generation
+                raw_res = await llm.ainvoke(messages)
+                result = raw_res.content
+                output_str = str(result)
 
         # Counts generated output tokens
         completion_tokens = self.count_tokens(output_str)
         # Computes call duration in milliseconds
         latency_ms = round((time.perf_counter() - start_ts) * 1000, 2)
 
-        # Looks up token pricing for the selected model and the 70B baseline
-        actual_rates = MODEL_PRICING_PER_1M[model_id]
-        baseline_rates = MODEL_PRICING_PER_1M[settings.REASONING_MODEL_ID]
+        # Looks up token pricing for the selected model and the flagship reasoning baseline (safe fallback for custom models)
+        actual_rates = MODEL_PRICING_PER_1M.get(model_id, DEFAULT_PRICING_PER_1M)
+        baseline_rates = MODEL_PRICING_PER_1M.get(settings.REASONING_MODEL_ID, DEFAULT_PRICING_PER_1M)
 
         # Calculates actual USD cost
         actual_cost = (

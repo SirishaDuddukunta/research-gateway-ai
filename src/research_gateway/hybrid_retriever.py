@@ -1,5 +1,6 @@
 # Imports `asyncio` to run CPU-heavy embedding & reranking models in background threads
 import asyncio
+from src.core.concurrency import run_cpu_bound
 # Imports `math` for the sigmoid function that turns Cross-Encoder logits into [0, 1] probabilities
 import math
 # Imports `uuid` to generate deterministic UUIDv5 point IDs (preventing duplicates on re-ingestion)

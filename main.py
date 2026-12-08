@@ -2,10 +2,26 @@
 import json
 import time
 import uuid
+# Imports `sys` and `asyncio` so we can enforce Windows SelectorEventLoop before Uvicorn starts its event loop
 import sys
 import asyncio
+
 if sys.platform == "win32":
+    # Psycopg3 async pools cannot run on Windows' default ProactorEventLoop, so enforce SelectorEventLoop policy
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    try:
+        # Uvicorn imports `main:app` during `config.load_app()` before `server.run()` calls `get_loop_factory()`.
+        # Overriding `asyncio_loop_factory` here ensures `uvicorn main:app` uses SelectorEventLoop without needing `--loop`.
+        import uvicorn.loops.asyncio as _uvicorn_asyncio_loop
+
+        def _windows_selector_loop_factory(use_subprocess: bool = False):
+            # Always return SelectorEventLoop on Windows regardless of reload/subprocess mode
+            return asyncio.SelectorEventLoop
+
+        _uvicorn_asyncio_loop.asyncio_loop_factory = _windows_selector_loop_factory
+    except ImportError:
+        # Ignore if Uvicorn is not installed (e.g., when importing schemas in lightweight scripts)
+        pass
 # Imports `asynccontextmanager` to cleanly open/close database connection pools on server startup/shutdown
 from contextlib import asynccontextmanager
 # Imports type annotations
@@ -194,7 +210,9 @@ async def execute_research_query(req: ResearchQueryRequest):
 
     # Computes total wall-clock latency in milliseconds
     total_latency_ms = round((time.perf_counter() - start_ts) * 1000, 2)
+    # Extracts G-Eval quality scores if the judge ran (skipped on cache hits)
     geval_rep = final_state.get("geval_report", {})
+    # Reports `redis_semantic_cache` when served from cache, otherwise the graph route taken
     route_taken = "redis_semantic_cache" if final_state.get("cache_hit") else final_state.get("route", "unknown")
 
     # Emits a structured JSON audit log event

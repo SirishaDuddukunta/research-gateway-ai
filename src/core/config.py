@@ -21,10 +21,10 @@ class Settings(BaseSettings):
     # --------------------------------------------------------------------------
     # Secret API key for Groq (overridden automatically by GROQ_API_KEY in your `.env` file)
     GROQ_API_KEY: str = "gsk_placeholder"
-    # Small, fast, ultra-cheap 8B model used for intent classification & simple routing
-    FAST_MODEL_ID: str = "llama-3.1-8b-instant"
-    # Large, smart 70B reasoning model used for multi-hop synthesis & G-Eval auditing
-    REASONING_MODEL_ID: str = "llama-3.3-70b-versatile"
+    # Small, fast, inexpensive model used for intent classification & simple routing
+    FAST_MODEL_ID: str = "openai/gpt-oss-20b"
+    # Large reasoning model used for multi-hop synthesis & G-Eval auditing
+    REASONING_MODEL_ID: str = "openai/gpt-oss-120b"
     # If a prompt exceeds 1,200 tokens, automatically upgrade to the 70B reasoning model
     ROUTER_TOKEN_THRESHOLD: int = 1200
     # If a query's complexity score is >= 0.55 (on a 0-to-1 scale), upgrade to the 70B model
